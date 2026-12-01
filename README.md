@@ -1,4 +1,4 @@
-# GTA III Radar Icons Fixed Mod
+# GTA III Radar Shop Icons Always Present Mod
 
 This mod always displays icons for Ammu-Nation, Pay 'n' Spray, and 8-Ball's bomb shop on the radar.
 
@@ -16,8 +16,8 @@ However, there is an option in the .ini configuration file that makes it appear 
 # Installation 
 
 1. Install the Ultimate Asi Loader in in the game's root folder
-2. Extract the file "GTA.III.Radar.Icons.Fixed.Mod.v1.0.zip"
-3. Copy the " Radar Icons Fixed " folder into the "modloader" folder, which is located in your game's root directory.
+2. Extract the file "GTA.III.Radar.Shop.Icons.Always.Present.Mod.v1.0.zip"
+3. Copy the " Radar Shop Icons Always Present" folder into the "modloader" folder, which is located in your game's root directory.
 4. Done
 
 # AI disclosure
