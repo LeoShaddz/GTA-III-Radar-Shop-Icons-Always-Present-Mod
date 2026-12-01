@@ -2,7 +2,7 @@
 
 This mod displays icons for Ammu-Nation, Pay 'n' Spray, and 8-Ball's bomb shop on the radar.
 
-* By default, it only begins to appear once you complete the introductory missions for these shops, which are:
+By default, it only begins to appear once you complete the introductory missions for these shops, which are:
 * Pay'n'Spray (all 3 locations): "Don't Spank Ma Bitch Up" (Luigi)
 * 8-Ball's bomb shop (all 3 locations): "Mike Lips Last Lunch" (Joey)
 * Ammu-Nation (all 3 locations): "Pump-Action Pimp" (Luigi)
