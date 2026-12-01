@@ -1,6 +1,6 @@
 # GTA III Radar Icons Fixed Mod
 
-This mod displays icons for Ammu-Nation, Pay 'n' Spray, and 8-Ball's bomb shop on the radar.
+This mod always displays icons for Ammu-Nation, Pay 'n' Spray, and 8-Ball's bomb shop on the radar.
 
 ![Screenshot](https://i.imgur.com/NCTGqYt.png)
 
