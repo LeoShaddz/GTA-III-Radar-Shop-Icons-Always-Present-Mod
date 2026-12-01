@@ -4,6 +4,8 @@ This mod displays icons for Ammu-Nation, Pay 'n' Spray, and 8-Ball's bomb shop o
 
 ![Screenshot](https://i.imgur.com/NCTGqYt.png)
 
+You might ask: why use this mod when the game already displays these icons by default? Well, it depends, there are points in the game's story where they appear, and others where they don't. For instance, once you’ve finished the main story, the icons no longer show up on the radar, there are also other moments throughout the story where they remain hidden. This mod forces them to always be visible.
+
 By default, it only begins to appear once you complete the introductory missions for these shops, which are:
 * Pay'n'Spray (all 3 locations): "Don't Spank Ma Bitch Up" (Luigi)
 * 8-Ball's bomb shop (all 3 locations): "Mike Lips Last Lunch" (Joey)
