@@ -13,9 +13,15 @@
 //   o mod desenha o icone por conta propria na posicao real da loja: ele aparece no radar enquanto a loja estiver
 //   dentro do alcance, e NAO gruda na borda (desgruda) - ele so volta a ficar grudado quando o jogo voltar a pedir.
 //
-// Como funciona: o mod desvia a unica chamada de CRadar::DrawBlips (0x00508499). Chama a funcao original e depois
-// desenha, com as mesmas funcoes do jogo, os icones que o jogo nao esta desenhando. Nao cria blips, entao nao
-// ocupa nenhuma das 32 vagas do radar e nao interfere nos blips das missoes.
+// Como funciona: o mod desvia a unica chamada de CRadar::DrawBlips (0x00508499). ANTES de chamar a funcao original,
+// desenha, com as mesmas funcoes do jogo, os icones que o jogo nao esta desenhando; depois chama a original, que
+// desenha os blips do jogo POR CIMA. Assim os icones de objetivo de missao nunca ficam escondidos atras dos icones
+// das lojas. Nao cria blips, entao nao ocupa nenhuma das 32 vagas do radar e nao interfere nos blips das missoes.
+//
+// Marcador do jogador (radar_centre): o proprio DrawBlips o desenha logo no inicio (chamada em 0x004A43F4 para
+// 0x004A5D10, a unica), entao qualquer blip perto do jogador o cobria. Com PlayerMarkerOnTop = 1 (padrao) o mod
+// desvia essa chamada, guarda os argumentos e redesenha o marcador por ultimo, depois de todos os blips.
+// Ordem final (de baixo para cima): icones das lojas do mod -> blips do jogo (objetivos etc.) -> marcador do jogador.
 //
 // Requisitos (main.scm do usuario): ao completar a missao, o script grava 1 numa variavel global e logo depois
 // registra a missao como completada (REGISTER_MISSION_PASSED). O mod le essas variaveis (elas vao no save do
@@ -29,6 +35,8 @@
 //   0x004A50D0  CRadar::TransformRealWorldPointToRadarSpace(float out[2], const float in[2])   (cdecl)
 //   0x004A5040  CRadar::TransformRadarPointToScreenSpace(float out[2], const float in[2])      (cdecl)
 //   0x004A5EF0  CRadar::DrawRadarSprite(int sprite, float x, float y, int alpha)               (cdecl)
+//   0x004A5D10  CRadar::DrawRotatingRadarSprite(CSprite2d* spr, float x, float y, float angle, int alpha)  (cdecl)
+//   0x004A43F4  unico call para 0x004A5D10 (desenha o marcador do jogador, CentreSprite = 0x008F6268)
 //   0x005A43C0  RwRenderStateSet(int state, int value)                                          (cdecl)
 //   0x006ED5E0  CRadar::ms_RadarTrace[32], 0x30 bytes cada: +0x04 tipo, +0x0C posicao 2D (x,y), +0x23 em uso,
 //               +0x2A display, +0x2C sprite
@@ -53,6 +61,8 @@ static const DWORD ADDR_DRAWBLIPS      = 0x004A42F0;
 static const DWORD ADDR_XFORM_WORLD    = 0x004A50D0;
 static const DWORD ADDR_XFORM_SCREEN   = 0x004A5040;
 static const DWORD ADDR_DRAWSPRITE     = 0x004A5EF0;
+static const DWORD ADDR_CENTRE_CALL    = 0x004A43F4;   // call DrawRotatingRadarSprite (marcador do jogador)
+static const DWORD ADDR_ROTSPRITE      = 0x004A5D10;
 static const DWORD ADDR_RENDERSTATESET = 0x005A43C0;
 static const DWORD ADDR_BLIPS          = 0x006ED5E0;
 static const DWORD ADDR_RADAR_FLAG_A   = 0x006FAD68;   // 1 = DrawBlips nao desenha
@@ -98,6 +108,7 @@ struct Config
 {
     int enabled;
     int showFromStart;
+    int playerOnTop;
     int log;
 };
 
@@ -160,6 +171,7 @@ static void LoadConfig()
 {
     g_cfg.enabled       = ReadInt("Settings", "Enabled", 1);
     g_cfg.showFromStart = ReadInt("Settings", "ShowFromStart", 0);
+    g_cfg.playerOnTop   = ReadInt("Settings", "PlayerMarkerOnTop", 1);
     g_cfg.log     = ReadInt("Log", "Log", 1);
 }
 
@@ -176,7 +188,15 @@ typedef void (__cdecl* Xform_t)(float* out, const float* in);
 typedef void (__cdecl* DrawRadarSprite_t)(int sprite, float x, float y, int alpha);
 typedef void (__cdecl* RenderStateSet_t)(int state, int value);
 
+typedef void (__cdecl* DrawRotSprite_t)(void* spr, float x, float y, float angle, int alpha);
+
 static DrawBlips_t g_origDrawBlips = NULL;
+static DrawRotSprite_t g_origRotSprite = NULL;
+static bool        g_centreHooked = false;
+static bool        g_centreValid = false;      // o DrawBlips pediu o marcador neste quadro
+static void*       g_centreSpr = NULL;
+static float       g_centreX = 0, g_centreY = 0, g_centreAngle = 0;
+static int         g_centreAlpha = 255;
 static bool        g_dead = false;
 static bool        g_loggedFirst = false;
 
@@ -280,17 +300,76 @@ static void DrawExtraIcons()
     }
 }
 
+// Substitui o call que desenha o marcador do jogador: em vez de desenhar na hora, guarda os argumentos.
+// (O DrawBlips limpa a pilha depois do call, entao e so voltar; o marcador e desenhado por hkDrawBlips no fim.)
+static void __cdecl hkCentreSprite(void* spr, float x, float y, float angle, int alpha)
+{
+    g_centreSpr = spr; g_centreX = x; g_centreY = y; g_centreAngle = angle; g_centreAlpha = alpha;
+    g_centreValid = true;
+}
+
 static void __cdecl hkDrawBlips(void)
 {
-    g_origDrawBlips();
-    if (g_dead)
-        return;
-    __try { DrawExtraIcons(); }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    // Os icones das lojas sao desenhados ANTES dos blips do jogo, ficando por baixo deles: assim o icone de
+    // objetivo de missao (e qualquer outro blip do jogo) aparece por cima, e nao escondido atras do icone da loja.
+    if (!g_dead)
     {
-        g_dead = true;
-        Log("ERRO: excecao ao desenhar os icones; o mod foi desativado nesta sessao.");
+        __try { DrawExtraIcons(); }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            g_dead = true;
+            Log("ERRO: excecao ao desenhar os icones; o mod foi desativado nesta sessao.");
+        }
     }
+
+    g_centreValid = false;
+    g_origDrawBlips();
+
+    // marcador do jogador (radar_centre) por cima de todos os blips
+    if (g_centreHooked && g_centreValid && g_origRotSprite)
+    {
+        g_centreValid = false;
+        __try
+        {
+            RenderStateSet_t rs = (RenderStateSet_t)ADDR_RENDERSTATESET;   // os mesmos do inicio do DrawBlips
+            rs(8, 0); rs(6, 0); rs(12, 1); rs(10, 5); rs(11, 6); rs(14, 0);
+            g_origRotSprite(g_centreSpr, g_centreX, g_centreY, g_centreAngle, g_centreAlpha);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            g_dead = true;
+            Log("ERRO: excecao ao desenhar o marcador do jogador; o mod foi desativado nesta sessao.");
+        }
+    }
+}
+
+// desvia o call que desenha o marcador do jogador dentro do DrawBlips (so se ainda for o call original)
+static void InstallCentreHook()
+{
+    BYTE* site = (BYTE*)ADDR_CENTRE_CALL;
+    DWORD old = 0;
+    if (site[0] != 0xE8)
+    {
+        Log("marcador do jogador: 0x%08X nao e um 'call' (byte 0x%02X); fica na ordem original.", (unsigned)ADDR_CENTRE_CALL, site[0]);
+        return;
+    }
+    DWORD target = ADDR_CENTRE_CALL + 5 + *(int*)(site + 1);
+    if (target != ADDR_ROTSPRITE)
+    {
+        Log("marcador do jogador: o call vai para 0x%08X (outro mod?); fica na ordem original.", (unsigned)target);
+        return;
+    }
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old))
+    {
+        Log("ERRO: VirtualProtect falhou em 0x%08X (erro %lu)", (unsigned)ADDR_CENTRE_CALL, (unsigned long)GetLastError());
+        return;
+    }
+    g_origRotSprite = (DrawRotSprite_t)target;
+    *(int*)(site + 1) = (int)((DWORD)&hkCentreSprite - (ADDR_CENTRE_CALL + 5));
+    VirtualProtect(site, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    g_centreHooked = true;
+    Log("marcador do jogador desviado em 0x%08X: sera desenhado por cima dos blips.", (unsigned)ADDR_CENTRE_CALL);
 }
 
 // troca o destino do "call CRadar::DrawBlips" (encadeia com outro mod que ja tenha desviado essa chamada)
@@ -316,6 +395,9 @@ static bool InstallHook()
     FlushInstructionCache(GetCurrentProcess(), site, 5);
     Log("hook instalado em 0x%08X (destino original 0x%08X%s).", (unsigned)ADDR_DRAWBLIPS_CALL, (unsigned)target,
         target == ADDR_DRAWBLIPS ? ", CRadar::DrawBlips" : ", ja desviado por outro mod");
+
+    if (g_cfg.playerOnTop)
+        InstallCentreHook();
     return true;
 }
 
@@ -340,7 +422,7 @@ static void Init()
             nt->OptionalHeader.AddressOfEntryPoint == EXE_ENTRY_RVA ? "(gta3.exe 1.0 confere)" : "(ATENCAO: nao parece o gta3.exe 1.0)");
         Log("log: %s", g_logPath);
         Log("ini: %s (%s)", g_iniPath, GetFileAttributesA(g_iniPath) == INVALID_FILE_ATTRIBUTES ? "NAO ENCONTRADO - usando valores padrao" : "ok");
-        Log("[Settings] Enabled=%d ShowFromStart=%d", g_cfg.enabled, g_cfg.showFromStart);
+        Log("[Settings] Enabled=%d ShowFromStart=%d PlayerMarkerOnTop=%d", g_cfg.enabled, g_cfg.showFromStart, g_cfg.playerOnTop);
     }
 
     if (nt->OptionalHeader.AddressOfEntryPoint != EXE_ENTRY_RVA)
